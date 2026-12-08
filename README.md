@@ -87,3 +87,10 @@ DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 ./Cli
 6. **Контроль актуальності броні (`InvalidOperationException`):** отримати книгу за бронню можна лише до завершення терміну `ReservedUntil` (`Loan.IssueFromReservation`).
 7. **Допустимі переходи станів (`InvalidOperationException`):** переходи між станами `Reserved`, `Open` та `Closed` контролюються `switch`-виразом; повторне закриття або активація закритої видачі заборонені (`Loan.EnsureTransition`).
 8. **Ліміт відкритих видач на читача (`InvalidOperationException`):** один читач не може мати більше 5 одночасно відкритих видач (`LoanLimitPolicy.OpenWithLimit`).
+
+## Лабораторна робота №5: Сервісний шар, два сховища, ручний DI
+- **Контракт:** `IBookCopyStore` (`List`, `GetById`, `Add`, `Update`, `Remove`).
+- **Реалізації:** `InMemoryBookCopyStore` (колекція в пам'яті з `SampleData`) та `FileBookCopyStore` (JSON-файл `data/catalog.json` через `BookCopyDto`).
+- **Сервіс:** `LendingService` працює виключно через інтерфейс `IBookCopyStore` без використання DI-контейнера.
+- **Composition Root:** вибір реалізації через `StoreFactory.Create(args)` за прапорцем `--file`.
+- **Додаткові завдання:** декоратор кешування `CachingBookCopyStore` (`Hits`/`Misses`), пошук за предикатом `Search(Func<BookCopy, bool>)` та фабрика `StoreFactory`.

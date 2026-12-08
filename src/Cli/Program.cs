@@ -1,96 +1,65 @@
 ﻿using System.Globalization;
 using System.Text;
-using Core.Domain;
-using Core.Dto;
-using Core.Import;
+using Cli;
+using Core.Abstractions;
+using Core.Services;
+using Core.Storage;
 
 Console.OutputEncoding = Encoding.UTF8;
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 
-Console.WriteLine("CrossApp — Лабораторна робота 4 (Студент: Сах Маркіян, група ФЕІ-34)");
-Console.WriteLine("Предметна область: Бібліотека (Book, BookCopy, Reader, Loan)\n");
+Console.WriteLine("CrossApp — Лабораторна робота 5 (Студент: Сах Маркіян, група ФЕІ-34)");
+Console.WriteLine("Предметна область: Бібліотека (IBookCopyStore + LendingService)\n");
 
-Console.WriteLine("=== Лабораторна 4: доменна модель (BookCopy + Loan) ===");
+Console.WriteLine("=== Лабораторна 5: сервісний шар, два сховища, ручний DI ===");
 
-Console.WriteLine("\n--- Сценарій 1: успіх ---");
-BookCopy copy1 = BookCopy.Create("C-001", "978-966-03-5548-1");
-Console.WriteLine(copy1);
+// Composition Root
+IBookCopyStore inner = StoreFactory.Create(args);
+var cache = new CachingBookCopyStore(inner);
+IBookCopyStore store = cache;
+var service = new LendingService(store);
 
-Loan loan1 = Loan.Open("L-001", copy1, "R-001", new DateTime(2026, 10, 1));
-Console.WriteLine(copy1);
-Console.WriteLine(loan1);
+Console.WriteLine($"Сховище: {inner.GetType().Name} (декоратор: {store.GetType().Name})");
 
-loan1.Close(new DateTime(2026, 10, 15), copy1);
-Console.WriteLine(copy1);
-Console.WriteLine(loan1);
+Console.WriteLine("\n--- Сценарій 1: додати і видати примірник ---");
+string sampleIsbn = "978-966-03-5548-1";
+var created = service.AddBook(sampleIsbn);
+service.IssueCopy(created.Id);
+Console.WriteLine($"Додано та видано: {service.Find(created.Id)}");
 
-Console.WriteLine("\n--- Сценарій 2: порушення інваріантів ---");
-BookCopy copy2 = BookCopy.Create("C-002", "978-617-7764-11-3");
-Loan loan2 = Loan.Open("L-002", copy2, "R-002", new DateTime(2026, 10, 1));
+Console.WriteLine($"\n--- Сценарій 2: усі примірники у сховищі ({service.All().Count}) ---");
+foreach (var copy in service.All().Take(5))
+    Console.WriteLine($"  {copy}");
+if (service.All().Count > 5)
+    Console.WriteLine($"  ... та ще {service.All().Count - 5} записів (останній: {service.All().Last()})");
 
-Console.WriteLine($"До спроб порушень: {copy2}");
-TryDo("повторна видача вже виданого примірника", () => copy2.Issue());
-TryDo("порожній ISBN", () => BookCopy.Create("C-003", "   "));
-TryDo("дата повернення раніше дати видачі", () => loan2.Close(new DateTime(2026, 9, 1), copy2));
+Console.WriteLine("\n--- Сценарій 3: знайти за id і повернути ---");
+var found = service.Find(created.Id); // повторний пошук -> Hit у кеші
+Console.WriteLine($"Знайдено за id: {found}");
+service.ReturnCopy(created.Id);
+Console.WriteLine($"Після повернення: {service.Find(created.Id)}");
 
-Console.WriteLine($"Після трьох спроб порушення: {copy2}");
-Console.WriteLine("Спостережений факт: жодна з трьох спроб вище не змінила стан об'єкта.");
+Console.WriteLine("\n--- Сценарій 4: відмови ---");
+TryDo("Немає запису", () => service.IssueCopy("NOPE"));
+TryDo("Дубль id", () => store.Add(created));
 
-// Легітимне закриття та повторна спроба закрити вже закриту видачу
-loan2.Close(new DateTime(2026, 10, 10), copy2);
-TryDo("повторне закриття вже закритої видачі", () => loan2.Close(new DateTime(2026, 10, 12), copy2));
-Console.WriteLine($"Після легітимного закриття: {copy2}");
+Console.WriteLine("\n--- Сценарій 5: пошук за умовою (Func) ---");
+var issuedNow = service.Search(x => x.IsIssued);
+Console.WriteLine($"Видані зараз: {issuedNow.Count}");
+foreach (var item in issuedNow)
+    Console.WriteLine($"  {item}");
 
-Console.WriteLine("\n=== Додаткове завдання 1: ImportResult -> доменні сутності ===");
-string csvPath = args.Length > 0 ? args[0] : "data/sample.csv";
-if (File.Exists(csvPath))
-{
-    var csvResult = BookCsvImporter.Load(csvPath);
-    var domainResult = BookCopyImportAdapter.ToDomain(csvResult);
-    Console.WriteLine($"Створено примірників: {domainResult.Items.Count}, відхилено: {domainResult.Errors.Count}");
-    Console.WriteLine("Приклади створених доменних сутностей:");
-    foreach (var item in domainResult.Items.Take(3))
-        Console.WriteLine($"  + {item}");
-    Console.WriteLine("Причини відхилення некоректних рядків:");
-    foreach (var err in domainResult.Errors)
-        Console.WriteLine($"  - {err}");
-}
-else
-{
-    Console.WriteLine($"Файл {csvPath} не знайдено для демонстрації імпорту.");
-}
+var byIsbn = service.Search(x => x.Isbn == sampleIsbn); // повторний List() -> Hit у кеші
+Console.WriteLine($"З ISBN {sampleIsbn}: {byIsbn.Count}");
 
-Console.WriteLine("\n=== Додаткове завдання 2: ліміт 5 відкритих видач на читача ===");
-List<Loan> allLoans = [];
-for (int i = 1; i <= 5; i++)
-{
-    var tempCopy = BookCopy.Create($"C-20{i}", $"978-000-000-00{i}");
-    allLoans.Add(LoanLimitPolicy.OpenWithLimit($"L-20{i}", tempCopy, "R-999", DateTime.Today, allLoans));
-}
-var extraCopy = BookCopy.Create("C-206", "978-000-000-006");
-TryDo("6-та відкрита видача тому самому читачу (ліміт 5)", () =>
-    LoanLimitPolicy.OpenWithLimit("L-206", extraCopy, "R-999", DateTime.Today, allLoans));
-
-Console.WriteLine("\n=== Додаткове завдання 3: явний стан видачі (Reserved -> Open -> Closed) ===");
-BookCopy copy3 = BookCopy.Create("C-003", "978-966-03-9999-0");
-Loan loan3 = Loan.Reserve("L-003", copy3, "R-003", new DateTime(2026, 10, 5), new DateTime(2026, 10, 8));
-Console.WriteLine($"1) Бронювання: {copy3} | {loan3}");
-
-loan3.IssueFromReservation(new DateTime(2026, 10, 6), copy3);
-Console.WriteLine($"2) Видача за бронню: {copy3} | {loan3}");
-
-loan3.Close(new DateTime(2026, 10, 14), copy3);
-Console.WriteLine($"3) Повернення: {copy3} | {loan3}");
-
-TryDo("спроба видати вже закриту бронь/видачу (Closed -> Open)", () =>
-    loan3.IssueFromReservation(new DateTime(2026, 10, 15), copy3));
+Console.WriteLine($"\n--- Кеш: влучань {cache.Hits}, промахів {cache.Misses} ---");
 
 static void TryDo(string title, Action action)
 {
     try
     {
         action();
-        Console.WriteLine($"  {title}: виняток НЕ спрацював — інваріант відсутній!");
+        Console.WriteLine($"  {title}: виняток НЕ спрацював!");
     }
     catch (Exception ex)
     {
